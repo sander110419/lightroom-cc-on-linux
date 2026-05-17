@@ -1,0 +1,48 @@
+REGEDIT4
+
+; --- Step 9: force network state to online ---
+; Adobe CC reads NlaSvc's "active probing" state to decide if it's online.
+; Without this, wine reports OFFLINE and CC falls back to local-server-data,
+; which triggers the broken Node.js Apps panel refresh.
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\NlaSvc\Parameters\Internet]
+"EnableActiveProbing"=dword:00000001
+"ActiveDnsProbeHost"="dns.msftncsi.com"
+"ActiveDnsProbeContent"="131.107.255.255"
+"ActiveWebProbeHost"="www.msftncsi.com"
+"ActiveWebProbePath"="/ncsi.txt"
+"ActiveWebProbeContent"="Microsoft NCSI"
+
+; --- Step 10: disable Adobe auxiliary services that spawn node.exe ---
+; Per Lutris CC recipe + our observation that node.exe is the crashing process.
+; Only the libs/node.exe under these two service homes is reached; the main
+; Creative Cloud.exe UI does not fork node.
+;
+; Wine treats DllOverrides with value "" as "disabled" -- the process refuses
+; to load. AppDefaults entries do the same for .exe names.
+;
+; We deliberately do NOT disable:
+;   - Creative Cloud.exe        (the main UI -- this is what we want alive)
+;   - Creative Cloud Helper.exe (the UI's IPC helper, not a service)
+;   - Creative Cloud UI Helper.exe
+;
+; We DO disable:
+;   - CCXProcess.exe            (Experience service; runs node.exe for panels)
+;   - CCLibrary.exe             (Libraries service; runs node.exe for asset sync)
+;   - CoreSync.exe              (cloud sync daemon; not needed for install flow)
+;   - AdobeIPCBroker.exe        (legacy IPC; CC desktop 6.x uses internal pipes)
+;   - AGSService.exe            (Genuine Service; not needed for install flow)
+;   - AdobeUpdateService.exe    (updater; would race with the installer anyway)
+
+[HKEY_CURRENT_USER\Software\Wine\AppDefaults\CCXProcess.exe]
+
+[HKEY_CURRENT_USER\Software\Wine\AppDefaults\CCXProcess.exe\DllOverrides]
+
+[HKEY_CURRENT_USER\Software\Wine\DllOverrides]
+"CCXProcess.exe"=""
+"CCLibrary.exe"=""
+"CoreSync.exe"=""
+"AdobeIPCBroker.exe"=""
+"AGSService.exe"=""
+"AdobeUpdateService.exe"=""
+"Adobe Desktop Service.exe"=""

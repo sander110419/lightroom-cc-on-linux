@@ -1,0 +1,33 @@
+# Wine prefix — too big, contains user data, and is created on demand
+wineprefix/
+*.wineprefix
+
+# Logs and temp files
+*.log
+logs/
+*.tmp
+*.swp
+*.swo
+
+# Adobe / installer binaries — not ours to distribute
+installers/*.zip
+installers/*.exe
+installers/*.msi
+installers/ACCCx*/
+installers/gecko/
+
+# Loose DLLs at the top of stubs/ (we ship via stubs/binaries/ instead)
+stubs/*.dll
+stubs/*.exe
+
+# Editor / OS noise
+__pycache__/
+*.pyc
+.DS_Store
+.idea/
+.vscode/
+*.bak
+*~
+
+# Local override scripts
+scripts/local-*.sh

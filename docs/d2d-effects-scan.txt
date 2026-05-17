@@ -1,0 +1,126 @@
+Direct2D Built-in Effect CLSID scan vs Adobe Lightroom CC binaries
+================================================================================
+
+Scanned 53 binary files (.dll, .exe, .lrmodule) in:
+  <wineprefix>/drive_c/Program Files/Adobe/Adobe Lightroom CC
+
+Method: for each of the 65 documented D2D builtin effect CLSIDs (from
+https://learn.microsoft.com/en-us/windows/win32/direct2d/built-in-effects and
+the Windows SDK d2d1effects.h / d2d1effects_1.h / d2d1effects_2.h), the
+canonical 16-byte little-endian on-disk form of the GUID was searched for in
+every Lightroom binary. ASCII and UTF-16-LE string forms of each GUID (with
+and without curly braces, lower and upper case) were also searched in a second
+pass; both passes produced identical results -- Lightroom embeds CLSIDs only
+in raw little-endian 16-byte form.
+
+Wine 11.8 builtin effects (from /tmp/wine-source/dlls/d2d1/effect.c
+builtin_effects[] lines 1817-1840):
+  _2DAffineTransform, _3DPerspectiveTransform, Composite, Crop, Shadow,
+  Grayscale, ColorMatrix, Flood, GaussianBlur, PointSpecular,
+  ArithmeticComposite, Blend, Brightness, DirectionalBlur, HueRotation,
+  Saturation, Scale     (17 effects)
+
+KEY FINDING: Lightroom statically references only TWO D2D builtin effect
+CLSIDs in any of its binaries -- both sit adjacent at offset 0x13F8C0 in
+ui.dll, immediately preceded by the strings "mscms.dll", "VERSION.dll",
+"UxTheme.dll", "IMM32.dll" and followed by IWICImagingFactory2's CLSID
+(317d06e8-5f24-433d-bdf7-79ce68d8abc2). This looks like a small probe/
+capability table, not the main effect graph. Lightroom's heavy image pipeline
+runs in CameraRaw.dll / organize.dll / Develop.lrmodule via its own GPU code
+paths (DirectX/CUDA/ONNX/DirectML), NOT through D2D builtin effects.
+
+Implication: Once CLSID_D2D1ColorManagement is registered/stubbed in wine,
+no further D2D effect whack-a-mole is expected on launch. CameraRaw image
+operations may still create effects dynamically at edit-time via interfaces
+not visible to static scan -- watch for runtime errors when entering Develop.
+
+Legend: [WINE] = implemented in wine, [MISS] = not in wine builtin_effects[]
+
+================================================================================
+FOUND in Lightroom binaries:
+================================================================================
+
+[MISS] CLSID_D2D1ColorManagement           1a28524c-fdd6-4aa4-ae8f-837eb8267b37  Color          1in/1out
+          1x   ui.dll
+
+[WINE] CLSID_D2D1Shadow                    c67ea361-1863-4e69-89db-695d3e9a5b6b  Stylize        1in/1out
+          1x   ui.dll
+
+================================================================================
+NOT FOUND in any Lightroom binary:
+================================================================================
+
+        CLSID_D2D1ColorMatrix               Color          1in/1out
+        CLSID_D2D1DiscreteTransfer          Color          1in/1out
+        CLSID_D2D1DpiCompensation           Color          1in/1out
+        CLSID_D2D1GammaTransfer             Color          1in/1out
+        CLSID_D2D1HueRotation               Color          1in/1out
+        CLSID_D2D1LinearTransfer            Color          1in/1out
+        CLSID_D2D1OpacityMetadata           Color          1in/1out
+        CLSID_D2D1Premultiply               Color          1in/1out
+        CLSID_D2D1Saturation                Color          1in/1out
+        CLSID_D2D1TableTransfer             Color          1in/1out
+        CLSID_D2D1UnPremultiply             Color          1in/1out
+        CLSID_D2D1YCbCr                     Color          2in/1out
+        CLSID_D2D1LookupTable3D             Color          1in/1out
+        CLSID_D2D1HdrToneMap                Color          1in/1out
+        CLSID_D2D1HueToRgb                  Color          1in/1out
+        CLSID_D2D1RgbToHue                  Color          1in/1out
+        CLSID_D2D1Tint                      Color          1in/1out
+        CLSID_D2D1WhiteLevelAdjustment      Color          1in/1out
+        CLSID_D2D1AlphaMask                 Composition    2in/1out
+        CLSID_D2D1ArithmeticComposite       Composition    2in/1out
+        CLSID_D2D1Blend                     Composition    2in/1out
+        CLSID_D2D1Composite                 Composition    2in/1out
+        CLSID_D2D1CrossFade                 Composition    2in/1out
+        CLSID_D2D1ConvolveMatrix            Filter         1in/1out
+        CLSID_D2D1DirectionalBlur           Filter         1in/1out
+        CLSID_D2D1EdgeDetection             Filter         1in/1out
+        CLSID_D2D1GaussianBlur              Filter         1in/1out
+        CLSID_D2D1Morphology                Filter         1in/1out
+        CLSID_D2D1DisplacementMap           Stylize        2in/1out
+        CLSID_D2D1DistantDiffuse            Stylize        1in/1out
+        CLSID_D2D1DistantSpecular           Stylize        1in/1out
+        CLSID_D2D1Emboss                    Stylize        1in/1out
+        CLSID_D2D1PointDiffuse              Stylize        1in/1out
+        CLSID_D2D1PointSpecular             Stylize        1in/1out
+        CLSID_D2D1Posterize                 Stylize        1in/1out
+        CLSID_D2D1SpotDiffuse               Stylize        1in/1out
+        CLSID_D2D1SpotSpecular              Stylize        1in/1out
+        CLSID_D2D1Brightness                Photo          1in/1out
+        CLSID_D2D1Contrast                  Photo          1in/1out
+        CLSID_D2D1Exposure                  Photo          1in/1out
+        CLSID_D2D1Grayscale                 Photo          1in/1out
+        CLSID_D2D1HighlightsShadows         Photo          1in/1out
+        CLSID_D2D1Histogram                 Photo          1in/0out
+        CLSID_D2D1Invert                    Photo          1in/1out
+        CLSID_D2D1Sepia                     Photo          1in/1out
+        CLSID_D2D1Sharpen                   Photo          1in/1out
+        CLSID_D2D1Straighten                Photo          1in/1out
+        CLSID_D2D1TemperatureTint           Photo          1in/1out
+        CLSID_D2D1Vignette                  Photo          1in/1out
+        CLSID_D2D1BitmapSource              Source         0in/1out
+        CLSID_D2D1Flood                     Source         0in/1out
+        CLSID_D2D1Turbulence                Source         0in/1out
+        CLSID_D2D1_2DAffineTransform        Transform      1in/1out
+        CLSID_D2D1_3DTransform              Transform      1in/1out
+        CLSID_D2D1_3DPerspectiveTransform   Transform      1in/1out
+        CLSID_D2D1Atlas                     Transform      1in/1out
+        CLSID_D2D1Border                    Transform      1in/1out
+        CLSID_D2D1Crop                      Transform      1in/1out
+        CLSID_D2D1Scale                     Transform      1in/1out
+        CLSID_D2D1Tile                      Transform      1in/1out
+        CLSID_D2D1ChromaKey                 Transparency   1in/1out
+        CLSID_D2D1LuminanceToAlpha          Transparency   1in/1out
+        CLSID_D2D1Opacity                   Transparency   1in/1out
+
+================================================================================
+SUMMARY
+================================================================================
+
+Effects FOUND in LR + WINE implements:  1
+Effects FOUND in LR + WINE MISSING:     1 <-- need fix
+Effects not found in LR:                63
+
+--- WINE-MISSING effects that Lightroom references (prioritize) ---
+  CLSID_D2D1ColorManagement           Color          1in/1out   in: ui.dll
