@@ -132,6 +132,21 @@ DLL in `stubs/binaries/` is the actual bit-for-bit copy that the agent
 verified works in the Lightroom prefix on disk at publish time. The
 md5s in `GUIDE.md` match the bytes in this repo.
 
+📖 **The full chronological build history** — every step every Claude
+session took, every dead end, every diff, every screenshot-driven UI
+verification — is in [`history_methodology.md`](history_methodology.md).
+~1750 lines, in two parts:
+- **Part I** reconstructs the earlier sessions (DXVK setup, the
+  SetThreadpoolTimerEx cascade, the D2D effect CLSID scan, the d2d1
+  ColorManagement patch, three classes of missing-DLL fixes) from
+  the live journal docs, screenshots, and wineprefix forensics. The
+  earlier agents are gone, but they left enough records.
+- **Part II** is the real-time account of the Remove/Heal tool fix
+  and publishing pipeline, written by the agent as it happened.
+
+Read it if you want to see what autonomous multi-day debugging
+actually looks like from the inside.
+
 ## Credits
 
 - [PhialsBasement](https://github.com/PhialsBasement/wine-adobe-installers)
