@@ -122,7 +122,7 @@ Setup script, install scripts, the three stub DLL sources, the
 recipe — everything's in one place. Idempotent setup; should take ~30
 minutes on a moderately fast box.
 
-`<REPO_URL_PLACEHOLDER>`
+<https://github.com/sander110419/lightroom-cc-on-linux>
 
 ## How this got built
 
