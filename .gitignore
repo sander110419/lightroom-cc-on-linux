@@ -31,3 +31,6 @@ __pycache__/
 
 # Local override scripts
 scripts/local-*.sh
+
+# Submission drafts (private working files, not for the public repo)
+.posts/
