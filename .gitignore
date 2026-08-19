@@ -34,3 +34,9 @@ scripts/local-*.sh
 
 # Submission drafts (private working files, not for the public repo)
 .posts/
+
+# pixi env and repo-local wine/winetricks (fetched by scripts/fetch-tools.sh)
+.pixi/
+tools/
+.cache/
+installers/*.tar.xz

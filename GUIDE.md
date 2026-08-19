@@ -16,23 +16,29 @@ It assumes:
 It does **not** assume you know anything about DXVK, D2D, or the Adobe
 binary stack — those will be explained as we go.
 
-Tested combination:
+> **Shortcut:** this fork ships a `pixi` setup that does sections 1–5
+> for you, with **no root and no system wine** — `pixi run setup`,
+> `pixi run install-cc`, `pixi run install-lightroom`, `pixi run lightroom`.
+> See the [README](README.md) quick start. Read this guide when you want to
+> know *why* each step exists, or to do it by hand.
 
-| Component       | Version                                    |
-|-----------------|--------------------------------------------|
-| Host OS         | Pop!_OS 22.04 (Ubuntu jammy base)          |
-| Kernel          | 6.18.7                                     |
-| Wine            | 11.8 (Staging), built from winehq.org repo |
-| Winetricks      | 20240105                                   |
-| DXVK            | 2.7.1 (installed via winetricks)           |
-| Wine Gecko      | 2.47.4 (both x86 and x86_64)               |
-| WebView2        | 148.0.3967.70                              |
-| Adobe CC        | 6.9.1.1 (ACCCx6_9_1_1.zip, April 2026)     |
-| Lightroom CC    | 9.3.1                                      |
-| GPU             | NVIDIA, Vulkan working                     |
+Tested combinations:
 
-It should work on Intel and AMD GPUs too — DXVK supports all three — but
-we haven't personally tested those.
+| Component       | Upstream run                               | This fork's run                                  |
+|-----------------|--------------------------------------------|--------------------------------------------------|
+| Host OS         | Pop!_OS 22.04 (Ubuntu jammy base)          | Ubuntu 24.04.4 LTS                               |
+| Kernel          | 6.18.7                                     | 6.17.0 (tuxedo)                                  |
+| Wine            | 11.8 (Staging), from winehq.org repo       | 11.8 (Staging), Kron4ek amd64-wow64 tarball in `tools/` |
+| Winetricks      | 20240105                                   | latest from git (fetched by `fetch-tools.sh`)    |
+| DXVK            | 2.7.1 (installed via winetricks)           | 2.7.1 (prefix-wide; overridden for Lightroom)    |
+| Wine Gecko      | 2.47.4 (both x86 and x86_64)               | 2.47.4 (both, per-bitness registry keys)         |
+| WebView2        | 148.0.3967.70                              | 148.0.3967.70                                    |
+| Adobe CC        | 6.9.1.1 (ACCCx6_9_1_1.zip, April 2026)     | 6.10.0.252.3 (`ACCCx6_10_0_252_3.zip`, Win10 build) |
+| Lightroom CC    | 9.3.1                                      | 9.5 (installed from the CC apps panel)           |
+| GPU             | NVIDIA, Vulkan working                     | AMD Radeon 890M Graphics (RADV GFX1150)          |
+
+So it works on both NVIDIA and AMD; Intel is untested but DXVK supports all
+three.
 
 ---
 
@@ -96,7 +102,20 @@ chmod +x ~/.local/bin/winetricks
 
 ## 2. Install Wine 11.8 Staging
 
-Follow WineHQ's per-distro instructions: <https://wiki.winehq.org/Download>
+**Root-free alternative (what this fork actually uses):**
+`pixi run fetch-tools` downloads the relocatable
+`wine-11.8-staging-amd64-wow64` build from
+[Kron4ek/Wine-Builds](https://github.com/Kron4ek/Wine-Builds) into
+`tools/wine/`, drops `winetricks` into `tools/bin/`, and applies this repo's
+binary wine patches (section 6.6). Because it is a **WOW64** build it runs
+32-bit Windows code through 64-bit host libraries, so the
+`dpkg --add-architecture i386` step in section 1 is not needed either.
+`scripts/pixi-activate.sh` then points `wine`, `wineserver`, `wineboot`,
+`winepath`, `WINEPREFIX` and `DXVK_CONFIG_FILE` at the repo-local copies.
+Skip the rest of this section if you go that route.
+
+Otherwise, follow WineHQ's per-distro instructions:
+<https://wiki.winehq.org/Download>
 
 The packages you want are `winehq-staging` (Ubuntu/Debian) or
 `wine-staging`/`wine-staging-common` (Fedora), version **11.8 or newer**.
@@ -124,19 +143,31 @@ breaking it can't break other wine apps you have.
 Clone this repo somewhere, then run the setup script:
 
 ```bash
-git clone https://github.com/sander110419/lightroom-cc-on-linux.git
+git clone https://github.com/daenny/lightroom-cc-on-linux.git
 cd lightroom-cc-on-linux
-./scripts/setup.sh
+pixi run setup          # or: ./scripts/setup.sh, if you installed wine yourself
 ```
+
+(`pixi run setup` runs `fetch-tools` first, so the repo-local wine exists
+before the prefix is built. Plain `./scripts/setup.sh` expects `wine`,
+`winetricks` and `winepath` to already be on your `PATH`.)
 
 That script (see `scripts/setup.sh`) does the following, idempotently:
 
-1. Creates `wineprefix/` (WINEARCH=win64, WINDOWSVERSION=win10).
+1. Creates `wineprefix/` (WINEARCH=win64, WINDOWSVERSION=win10), then
+   re-applies the `wow64.dll` patch to the prefix copy (`patch-wine.sh` —
+   `wineboot` clones an unpatched copy in, see section 6.6).
 2. Runs `winetricks` to install: `corefonts vcrun2019 ucrtbase2019 msxml6
-   gdiplus dotnet48 atmlib fontsmooth=rgb dxvk`.
+   gdiplus dotnet48 atmlib fontsmooth=rgb dxvk`, then **re-asserts `win10`**
+   and checks `CurrentBuild` ≥ 19045 — `dotnet48` pulls in `dotnet40`,
+   which leaves the prefix reporting Windows 7 SP1, and Adobe's installer
+   then refuses to run at all ("unsupported OS"). See FIXES.md section 3.
 3. Downloads Wine Gecko 2.47.4 (both x86_64 and x86 MSIs) and installs
-   them, then patches the `MSHTML\2.47.4\GeckoPath` registry key to match
-   where the MSI actually put the files.
+   them, then writes **per-bitness** `GeckoPath` registry values
+   (`HKLM\Software\Wine\MSHTML\2.47.4` → `system32`,
+   `HKLM\Software\Wow6432Node\Wine\MSHTML\2.47.4` → `syswow64`).
+   Pointing both at one path leaves 64-bit MSHTML loading the 32-bit
+   `xul.dll` and CC's web views come up blank — FIXES.md section 4.
 4. Writes `wineprefix/dxvk.conf` with the magic
    `dxgi.enableDummyCompositionSwapchain = True` option.
 5. Applies `wineprefix/adobe-fixes.reg` — the NLA "active probing"
@@ -182,20 +213,29 @@ Don't waste time trying.
 
 ## 4. Download the Creative Cloud offline installer
 
-Adobe gates this behind a login, so we can't do it for you.
+You have to fetch this yourself — we can't redistribute it.
 
-1. Open <https://creativecloud.adobe.com/apps/download/creative-cloud> in
-   a browser (Firefox, Chrome — anything).
-2. Sign in to your Adobe account.
-3. Click the **Download Creative Cloud for Windows** button. You'll get
-   a ZIP file with a name like `ACCCx6_9_1_1.zip` (the digits are the
-   version — newer builds are fine, do not use anything older than
-   6.9.1.x).
+**Recommended: Adobe's direct-download links page** (no sign-in needed for
+the download itself):
+
+1. Open Adobe's
+   [direct links page](https://helpx.adobe.com/download-install/apps/download-install-apps/creative-cloud-apps/download-creative-cloud-desktop-app-using-direct-links.html).
+2. Pick the **latest Windows 10** package. The page lists Windows 11 and
+   Windows 10 builds separately; our prefix reports Windows 10 22H2
+   (build 19045), so the Windows 10 build is the matching one.
+3. You get a ZIP named like `ACCCx6_10_0_252_3.zip` (~330 MB — the digits
+   are the version). Verified with exactly that build; newer is fine, do
+   not go older than 6.9.1.x.
 4. Move it into the repo's `installers/` directory:
 
 ```bash
 mv ~/Downloads/ACCCx*.zip installers/
 ```
+
+**Alternative:** sign in at
+<https://creativecloud.adobe.com/apps/download/creative-cloud> and click
+**Download Creative Cloud for Windows**. That gives you the same kind of
+offline `ACCCx*.zip` archive and works too — it's just gated behind a login.
 
 **Do NOT** use the 800 KB `CreativeCloudSet-Up.exe` mini-bootstrap that
 Adobe used to ship — it dates from 2018, its CDN endpoints are stale,
@@ -215,7 +255,7 @@ curl -L -o installers/MicrosoftEdgeWebview2Setup.exe \
 ## 5. Install the CC desktop app
 
 ```bash
-./scripts/install-cc.sh
+pixi run install-cc        # == ./scripts/install-cc.sh
 ```
 
 What the script does (see source for exact env vars):
@@ -231,6 +271,9 @@ What the script does (see source for exact env vars):
    WINEDEBUG=-all,err+all,fixme-all
    ```
 4. Waits for it to finish (a CC window will pop up).
+5. Disables the `AdobeGrowthSDK.dll` / `growthsdk.node` copies CC ships
+   (section 6.1) and patches the GrowthSDK JS loader (section 6.7), both of
+   which have to happen after the installer has put the files on disk.
 
 You'll see the **Creative Cloud sign-in screen** with the Adobe logo
 and the email/password fields. Sign in with your Adobe account. The CC
@@ -253,6 +296,13 @@ desktop UI then fetches your apps catalog.
 `scripts/setup.sh` applies most of the fixes up front, but two **have to
 wait until CC is installed** because the relevant files don't exist
 until the CC installer puts them there.
+
+Sections 6.1–6.5 are the original upstream fixes. Sections 6.6–6.8 were
+added in this fork: the wine binary patch that makes the CC apps panel able
+to install anything at all (6.6), the GrowthSDK loader patch that keeps the
+panel rendering (6.7), and the per-app d3d choice that gets Lightroom's GPU
+acceleration back (6.8). `FIXES.md` covers the same ground in dependency
+order with the exact log lines to look for.
 
 ### 6.1 Disable AdobeGrowthSDK (CC's copy + Lightroom's copy)
 
@@ -508,6 +558,155 @@ preempt the wine builtin.
 `scripts/install-lightroom.sh` performs both the `system32/` install
 and the `Program Files/Adobe/Adobe Lightroom CC/` replacement for you.
 
+### 6.6 Patched `wow64.dll` — without this, nothing installs from CC
+
+**What's wrong:** click **Install** on any product in the CC apps panel and
+nothing happens. `ACC.log`
+(`wineprefix/drive_c/users/$USER/AppData/Local/Temp/CreativeCloud/ACC/ACC.log`,
+UTF-16LE — pipe it through `iconv -f UTF-16LE -t UTF-8`) says:
+
+```
+In createProcessInUserSession.User Session ID found: 1
+In launchProcessInUserSession | Error getting TokenLinkedToken. ErrorCode: (122)
+AdobeUpdateService: ...\Adobe Installer.exe failed to launch ... error code = 122
+[30s later] Handshake with AAMHelper failed retCode= 1
+```
+
+Adobe installs through a **32-bit** elevation broker
+(`AdobeUpdateService.exe`), which probes
+`GetTokenInformation(tok, TokenLinkedToken, NULL, 0, &len)` for the buffer
+size. Disassembling its error handling shows it accepts **exactly two**
+outcomes — error `0` or error **24** (`ERROR_BAD_LENGTH`).
+
+Being 32-bit, the call goes through wine's wow64 thunk
+(`dlls/wow64/security.c`), which has two bugs: it never checks the incoming
+length (so the probe writes through a `NULL` pointer → error 998), and the
+obvious length check returns `STATUS_BUFFER_TOO_SMALL` → error **122**, which
+Adobe rejects too. Windows returns `STATUS_INFO_LENGTH_MISMATCH` (→ error 24)
+for *fixed-size* token classes, and `TokenLinkedToken` is fixed-size.
+
+**The fix:** `scripts/patch-wow64-token.py` rewrites the compiled case to add
+the length check and return `STATUS_INFO_LENGTH_MISMATCH`. Driver script:
+
+```bash
+pixi run patch-wine        # == scripts/patch-wine.sh
+```
+
+**Both copies of `wow64.dll` must be patched**, and this trips everyone up:
+
+| where | patched by |
+|---|---|
+| `tools/wine/lib/wine/x86_64-windows/wow64.dll` | `scripts/fetch-tools.sh` |
+| `wineprefix/drive_c/windows/system32/wow64.dll` | `scripts/setup.sh` |
+
+Wine loads the prefix copy, but `wineboot` clones it out of the lib tree — so
+an unpatched lib copy silently reverts the fix on the next prefix update, and
+a half-patched state looks exactly like "the fix didn't work". `patch-wine.sh`
+is idempotent, keeps `.orig` backups, refuses to touch an unrecognised wine
+build, and refuses to rewrite a DLL under a live `wineserver`.
+
+Success signal in `ACC.log`:
+
+```
+In launchProcessInUserSession | LinkedToken is elevated. Launch process in ADMIN context
+In launchProcessInUserSession. Success in CreateProcess.
+handShakeWithAAMHelper Succeeded!
+```
+
+Verify with `pixi run doctor`. Rollback: restore the `.orig` backups.
+
+This is a genuine wine bug, not a workaround — the change belongs upstream in
+`dlls/wow64/security.c`. Full analysis in FIXES.md section 9 and in the
+script's header.
+
+> Also in `scripts/`: `patch-wineserver-elevation.py`. **Do not run it.** It
+> encodes a disproven hypothesis from this same investigation (that wine's
+> Limited process token was the problem) and would *break* a working install,
+> because wine's `create_linked_token` inverts the elevation type. It is kept
+> only as documentation of the dead end; its header explains the trap.
+
+### 6.7 Patched GrowthSDK JS loader — the Apps panel needs CCXProcess alive
+
+**What's wrong:** CC signs in, but the Apps tab spins forever or shows an
+empty list, while `ACC.log` proves the catalog loaded fine. The tell repeats
+every 15 s:
+
+```
+VulcanWrapper | Could not get CCXP endpoint, broadcasting!
+```
+
+Chain: section 6.1 renames `growthsdk.node` away (its native code calls the
+unimplemented `SetThreadpoolTimerEx`) → the SDK's JS loader then **throws at
+`require()` time** (`Could not find Growth SDK Node Addon`) → `CCXProcess.exe`
+dies on startup → Adobe Desktop Service never gets a CCXP endpoint → the Apps
+panel, which renders through CCX, never gets content.
+
+**The fix:** `scripts/patch-growthsdk.py` (run automatically as step 5 of
+`install-cc.sh`) rewrites the loader's catch branch to return a no-op stub for
+the four methods the SDK JS actually calls (`startup`, `shutdown`,
+`registerEventListener`, `dispatch`). `startup` rejects, which lands in
+Adobe's own `.catch` — `GrowthSDK > Failure to launch GrowthSDK` in
+`CCX Process.log` is **expected and harmless** — and CCXProcess keeps running.
+
+Success signal in `ACC.log`:
+`onCcxStartedUp : ccxprocess.Initialized Message received`. Check the process
+is alive with `pgrep -f 'libs.node.exe'`, or just `pixi run doctor`.
+
+Re-apply by hand after a CC update:
+
+```bash
+python3 scripts/patch-growthsdk.py wineprefix
+```
+
+### 6.8 Wine's own d3d11/dxgi for Lightroom (GPU acceleration)
+
+**What's wrong:** Lightroom's Preferences shows "Use Graphics Processor"
+greyed out. Camera Raw's log
+(`AppData/Roaming/Adobe/CameraRaw/Logs/`) shows it enumerating the adapter and
+then finding no usable GPU:
+
+```
+Device 0: AMD Radeon 890M Graphics (RADV GFX1150)
+GPU system count: 0
+GPU Init Status (part 1): I1_Failed
+*** GPU Error: Invalid GPU system ***
+```
+
+**Why:** Camera Raw drives its GPU pipeline through **D3D12**. Wine's builtin
+`d3d12.dll` enumerates its adapter via `dxgi`, and it cannot do that through
+**DXVK's** `dxgi` — different implementations, no interoperation. The prefix
+installs DXVK globally because Creative Cloud needs
+`dxgi.enableDummyCompositionSwapchain`, so Camera Raw's init failed before it
+ever created a device.
+
+**The fix:** `scripts/run-lightroom.sh` forces wine's builtin d3d for
+Lightroom *only*:
+
+```sh
+WINEDLLOVERRIDES="d3d11,dxgi,d3d10core=b"
+```
+
+Scoped deliberately — CC still needs DXVK prefix-wide, so this must **not**
+become a global override. With it, the same probe reports
+`GPU device count: 1` / `GPU4 Hard Status Result (part 2): success`, and the
+prefs flip to `gpuSupported = true`.
+
+**Camera Raw caches its verdict.** After changing anything GPU-related, delete
+
+```
+wineprefix/drive_c/users/$USER/AppData/Roaming/Adobe/CameraRaw/GPU/Adobe Lightroom/Camera Raw GPU Config.txt
+```
+
+or Lightroom keeps the old answer and stays greyed out no matter what you fix
+underneath.
+
+**Do not install vkd3d-proton to "improve" this.** It does report Shader
+Model 6.2 and native fp16 (which Camera Raw's ML models want), but it makes
+Lightroom unusable: with DXVK the app hard-deadlocks on startup (~190 threads
+on one critical section), and with wined3d it exits during startup. Verified
+on wine 11.8 / vkd3d-proton 3.0.1 — so the AI/ML features stay broken. See
+KNOWN_ISSUES.md.
+
 ---
 
 ## 7. Install Lightroom CC from the CC apps panel
@@ -529,9 +728,15 @@ WINEPREFIX=$PWD/wineprefix WINEARCH=win64 \
 5. CC downloads ~1.6 GB and installs to
    `wineprefix/drive_c/Program Files/Adobe/Adobe Lightroom CC/`.
 
-You may see a popup about **KANC** (Adobe Native Client) failing with
-HTTP error 302. **That's expected and harmless** — see KNOWN_ISSUES.md.
-Lightroom installs successfully despite that error.
+You may see **KANC** (Adobe Notification Client) fail — HTTP error 302 on
+download, or error 505 (`AddUWPAppxCommand`) at ~89%, leaving a permanent
+"Installation failed / Retry" tile in the Apps panel. **Expected and
+harmless** — KANC is a UWP/Appx package, wine cannot install Appx at all, and
+nothing depends on it. See KNOWN_ISSUES.md. Lightroom installs fine alongside
+it.
+
+If **nothing at all** happens when you click Install, the `wow64.dll` patch
+isn't in place on both copies — see section 6.6 and run `pixi run doctor`.
 
 When the install finishes, **don't click "Open" inside CC** (it sometimes
 hangs on the post-install handoff). Close CC and use the dedicated
@@ -542,20 +747,23 @@ half (disable LR's own copy of `AdobeGrowthSDK.dll`) and section 6.2
 (lowercase symlinks):
 
 ```bash
-./scripts/install-lightroom.sh
+pixi run install-lightroom     # == ./scripts/install-lightroom.sh
 ```
 
-That script does exactly those two steps and nothing else.
+That script does those steps and the patched-`mfplat.dll` drop-in
+(section 6.5), and nothing else.
 
 ---
 
 ## 8. Run Lightroom
 
 ```bash
-./scripts/run-lightroom.sh
+pixi run lightroom             # == ./scripts/run-lightroom.sh
 ```
 
-Or directly:
+Use the launcher rather than a bare `wine` invocation: it sets the
+`WINEDLLOVERRIDES` from section 6.8, without which Lightroom loses GPU
+acceleration. If you do call wine directly, carry that variable over:
 
 ```bash
 cd /path/to/lightroom-cc-on-linux
@@ -589,6 +797,83 @@ Categories=Graphics;Photography;
 ---
 
 ## 9. Troubleshooting
+
+Fastest first step: `pixi run doctor`. It checks the host tooling, both
+`wow64.dll` copies, the prefix's Windows build, DXVK, the stub DLLs, the
+patched d2d1/mfplat copies, whether CCXProcess is alive, and whether your
+resolver is blackholing `cc-api-data.adobe.io` — most of the entries below
+show up there first.
+
+### Clicking **Install** in the CC apps panel does nothing
+
+The `wow64.dll` `TokenLinkedToken` patch is missing from one or both copies.
+`ACC.log` shows `Error getting TokenLinkedToken. ErrorCode: (122)` (or 998).
+
+```bash
+tools/wine/bin/wineserver -k       # patching needs wine stopped
+pixi run patch-wine
+pixi run doctor                    # both copies must report patched
+```
+
+See section 6.6.
+
+### Apps panel spins forever / shows no apps
+
+`CCXProcess.exe` is dead — `ACC.log` repeats
+`Could not get CCXP endpoint, broadcasting!` every 15 s. Re-apply the
+GrowthSDK loader patch (section 6.7):
+
+```bash
+python3 scripts/patch-growthsdk.py wineprefix
+pgrep -f 'libs.node.exe'          # should print a pid after CC restarts
+```
+
+### Apps catalog is empty and `ACC.log` is full of `Error 68`
+
+Your DNS is blackholing `cc-api-data.adobe.io`, which CC treats as a hard
+dependency. Common with AdGuard Home / Pi-hole / unbound on the router.
+
+```bash
+getent hosts cc-api-data.adobe.io   # 0.0.0.0 or :: means it's blocked
+```
+
+Whitelist the domain in the blocker. An `/etc/hosts` pin with the current ELB
+IP works in a pinch but rots — the IPs rotate. `sstats.adobe.com`,
+`stats.adobe.com` and `*.demdex.net` may stay blocked; those are analytics
+only.
+
+### "Unsupported OS" from the Adobe installer
+
+The prefix drifted back to Windows 7 — `dotnet40` (pulled in by `dotnet48`)
+does that. Re-assert and check:
+
+```bash
+winetricks -q win10
+wine reg QUERY 'HKLM\Software\Microsoft\Windows NT\CurrentVersion' /v CurrentBuild
+# want 19045 or newer
+```
+
+### "Use Graphics Processor" is greyed out in Lightroom's Preferences
+
+Camera Raw's D3D12 init can't enumerate an adapter through DXVK's dxgi.
+Launch through `pixi run lightroom` (it sets
+`WINEDLLOVERRIDES=d3d11,dxgi,d3d10core=b`), and delete Camera Raw's cached
+verdict at
+`wineprefix/drive_c/users/$USER/AppData/Roaming/Adobe/CameraRaw/GPU/Adobe Lightroom/Camera Raw GPU Config.txt`
+before relaunching. Section 6.8.
+
+### CC's web views (sign-in, Apps tab) render blank, log says "Failed to init Gecko"
+
+The `GeckoPath` registry values are wrong for one bitness. Both of these must
+exist and point at *different* directories:
+
+```bash
+wine reg QUERY 'HKLM\Software\Wine\MSHTML\2.47.4' /v GeckoPath              # -> system32
+wine reg QUERY 'HKLM\Software\Wow6432Node\Wine\MSHTML\2.47.4' /v GeckoPath # -> syswow64
+```
+
+Re-run `pixi run setup` (or write them by hand). Query the registry live —
+don't read `system.reg`, wineserver buffers writes. Section 3, step 3.
 
 ### "CC window opens but is blank white"
 
@@ -686,3 +971,19 @@ Same mfplat fix as the Remove tool — section 6.5. The tutorial-video
 player inside the dialog goes through the same Media Foundation code
 path. With the patched mfplat in place (both copies) it draws and
 dismisses normally.
+
+### Lightroom's AI features say "ML model not loaded"
+
+Not fixable today: the models are fp16 winml/DirectML models needing Shader
+Model 6.2, and wine's `d3d12` reports `SupportsShaderModel_6_2_OrHigher: NO`.
+vkd3d-proton supplies the capability but breaks Lightroom outright. Details
+and the things that *don't* work around it in KNOWN_ISSUES.md.
+
+### Adobe's log is unreadable / looks like binary
+
+It's UTF-16LE:
+
+```bash
+iconv -f UTF-16LE -t UTF-8 \
+  "wineprefix/drive_c/users/$USER/AppData/Local/Temp/CreativeCloud/ACC/ACC.log" | less
+```
