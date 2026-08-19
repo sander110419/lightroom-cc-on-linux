@@ -47,7 +47,15 @@ else
   echo "==> Prefix already exists, skipping wineboot"
 fi
 
-# Set Windows version to 10 (Adobe checks for >= win8)
+# Patch the prefix's copy of wow64.dll. wineboot clones it out of
+# tools/wine/lib/wine/x86_64-windows/ (already patched by fetch-tools.sh), but
+# a prefix created before the patch existed still carries a pristine copy — and
+# a pristine copy means the Creative Cloud panel can never install anything.
+# Re-run after every wineboot; the script is idempotent.
+"$REPO_DIR/scripts/patch-wine.sh"
+
+# Set Windows version to 10 (Adobe checks for >= win8). Applied again after
+# the verbs below — see the note there.
 $WINETRICKS -q win10 || true
 
 # ---------------------------------------------------------------------------
@@ -70,6 +78,24 @@ if [ ! -f "$VERBS_DONE_MARKER" ]; then
 else
   echo "==> Winetricks verbs already installed"
 fi
+
+# Re-assert win10 AFTER the verbs. dotnet48 pulls in dotnet40, which flips the
+# prefix to winxp64 while installing and leaves it at win7 when it finishes —
+# so the win10 set in step 1 gets clobbered. Adobe's installer then refuses to
+# run at all ("unsupported OS"), because the prefix reports Windows 7 SP1
+# build 7601. This must stay after the verbs block, not before it.
+echo "==> Re-asserting Windows version = 10 (dotnet40 resets it to win7)"
+$WINETRICKS -q win10 || true
+WINVER_BUILD=$(WINEDEBUG=-all $WINE reg QUERY \
+  'HKLM\Software\Microsoft\Windows NT\CurrentVersion' /v CurrentBuild 2>/dev/null \
+  | awk '/CurrentBuild/ {print $NF}')
+echo "    prefix now reports Windows build ${WINVER_BUILD:-unknown}"
+case "$WINVER_BUILD" in
+  19045|2[0-9][0-9][0-9][0-9]) ;;
+  "") echo "    WARN: could not read CurrentBuild" ;;
+  *)  echo "    WARN: build $WINVER_BUILD is older than 19045 (Win10 22H2);"
+      echo "          Lightroom CC requires 22H2 or newer and may refuse to install." ;;
+esac
 
 # ---------------------------------------------------------------------------
 # 3. Wine Gecko 2.47.4 (both arches)
@@ -94,12 +120,23 @@ if [ ! -f "$GECKO_DONE_MARKER" ]; then
     $WINE msiexec /i "$GECKO_DIR/wine-gecko-${GECKO_VER}-${arch}.msi" /qn || true
   done
   # Repair the GeckoPath registry value to match where the MSI actually put
-  # the files. Wine's MSHTML otherwise can't find them on some prefixes.
-  for sub in "system32" "syswow64"; do
-    real_path="C:\\windows\\${sub}\\gecko\\${GECKO_VER}\\wine_gecko\\"
-    $WINE reg ADD "HKLM\\Software\\Wine\\MSHTML\\${GECKO_VER}" \
-      /v GeckoPath /t REG_SZ /d "$real_path" /f || true
-  done
+  # the files. Wine's MSHTML otherwise can't find them.
+  #
+  # The two bitnesses read DIFFERENT registry views and each needs the gecko
+  # build matching its own bitness:
+  #   64-bit mshtml -> HKLM\Software\Wine\MSHTML             -> C:\windows\system32
+  #   32-bit mshtml -> HKLM\Software\Wow6432Node\Wine\MSHTML -> C:\windows\syswow64
+  # Looping over both paths while writing the SAME key (as this script used to)
+  # lets the syswow64 pass clobber the system32 one, leaving 64-bit MSHTML
+  # pointed at the 32-bit xul.dll. Adobe CC then floods the log with
+  #   err:mshtml:create_document_object Failed to init Gecko
+  # and its embedded web views come up blank.
+  $WINE reg ADD "HKLM\\Software\\Wine\\MSHTML\\${GECKO_VER}" \
+    /v GeckoPath /t REG_SZ \
+    /d "C:\\windows\\system32\\gecko\\${GECKO_VER}\\wine_gecko\\" /f || true
+  $WINE reg ADD "HKLM\\Software\\Wow6432Node\\Wine\\MSHTML\\${GECKO_VER}" \
+    /v GeckoPath /t REG_SZ \
+    /d "C:\\windows\\syswow64\\gecko\\${GECKO_VER}\\wine_gecko\\" /f || true
   touch "$GECKO_DONE_MARKER"
 else
   echo "==> Wine Gecko already installed"
@@ -206,4 +243,5 @@ done
 
 echo
 echo "==> setup.sh complete."
-echo "    Next: drop ACCCx*.zip into installers/ and run scripts/install-cc.sh"
+echo "    Next: drop ACCCx*.zip (latest Windows 10 build -- see README) into"
+echo "          installers/ and run: pixi run install-cc"

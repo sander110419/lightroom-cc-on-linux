@@ -1,0 +1,33 @@
+[workspace]
+name = "lightroom-cc-on-linux"
+description = "Adobe Lightroom CC on Linux via Wine — user-space install, no root"
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+# Host tooling only. Wine itself is NOT in conda-forge, so it comes from a
+# relocatable tarball via `pixi run fetch-tools` (see scripts/fetch-tools.sh).
+# Vulkan drivers and the libs wine dlopen()s at runtime come from the distro —
+# fetch-tools.sh checks for them and tells you if any are missing.
+[dependencies]
+gcc_win-64 = ">=16.1.0,<17"   # x86_64-w64-mingw32-gcc for scripts/build-stubs.sh
+python = ">=3.11"             # scripts/patch_mfplat.py
+curl = "*"                    # downloads in setup.sh / install-cc.sh
+unzip = "*"                   # ACCCx*.zip in install-cc.sh
+xz-tools = "*"                # wine tarball
+cabextract = "*"              # winetricks: corefonts, vcrun2019, dotnet48
+p7zip = "*"                   # winetricks: 7z-packed verbs
+
+[activation]
+scripts = ["scripts/pixi-activate.sh"]
+
+[tasks]
+fetch-tools = { cmd = "scripts/fetch-tools.sh", description = "Download wine-staging + winetricks into tools/ (no root)" }
+patch-wine = { cmd = "scripts/patch-wine.sh", description = "Apply the wow64.dll TokenLinkedToken fix to both wine copies (required for CC installs)" }
+setup = { cmd = "scripts/setup.sh", depends-on = ["fetch-tools"], description = "Create and configure ./wineprefix (~30 min)" }
+build-stubs = { cmd = "scripts/build-stubs.sh", description = "Compile the stub DLLs with the pixi mingw-w64 cross-compiler" }
+install-cc = { cmd = "scripts/install-cc.sh", description = "Install Adobe Creative Cloud into the prefix (needs installers/ACCCx*.zip)" }
+install-lightroom = { cmd = "scripts/install-lightroom.sh", description = "Apply the Lightroom-specific DLL fixes after installing LR from the CC panel" }
+lightroom = { cmd = "scripts/run-lightroom.sh", description = "Launch Lightroom CC" }
+cc = { cmd = "wine 'C:\\Program Files\\Adobe\\Adobe Creative Cloud\\ACC\\Creative Cloud.exe'", description = "Launch the Creative Cloud desktop app" }
+winecfg = { cmd = "winecfg", description = "Open winecfg on this prefix" }
+doctor = { cmd = "scripts/doctor.sh", description = "Report what's installed and what's missing" }

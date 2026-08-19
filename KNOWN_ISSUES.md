@@ -1,8 +1,12 @@
 # Known Issues
 
-This is what we know is broken or rough as of Wine 11.8 staging +
-Lightroom CC 9.3.1. None of these prevent the core workflow (browse,
-edit, export); they're rough edges around the periphery.
+This is what we know is broken or rough as of Wine 11.8 staging,
+Creative Cloud 6.10.0.252.3 and Lightroom CC 9.5. None of these prevent the
+core workflow (browse, edit, export); they're rough edges around the
+periphery.
+
+Fixed problems and how they were fixed live in [FIXES.md](FIXES.md);
+`pixi run doctor` checks for the ones that are detectable.
 
 ## Installer / Creative Cloud desktop
 
@@ -30,6 +34,81 @@ on the secure URL isn't followed.
 the CC apps panel despite this error, presumably because the LR
 installer uses a different download code path. Other CC apps may or
 may not be affected — we only tested Lightroom CC.
+
+### Adobe Notification Client (KANC) always fails with error 505
+
+KANC is delivered as a **UWP/Appx** package, and wine cannot install
+Appx packages at all. The install reaches ~89% and then:
+
+```
+FATAL: Error (Code = 505) executing in command 'AddUWPAppxCommand' for package: 'KANC-mul'
+ERROR: Privilege lowering failed! Could not get Shell window or any user window.
+ERROR: Failed to launch hdhelper exe ... for install UWP with error code 0
+```
+
+CC triggers this automatically at startup, so the Apps panel shows a
+permanent "Installation failed / Retry" tile for it. **Harmless** —
+KANC only drives desktop notification toasts, it is marked
+`isHidden: true` in the catalog, and nothing else depends on it.
+Lightroom and every other regular (non-Appx) product install fine.
+Not fixable without Appx support in wine.
+
+Note the second line: HDHelper de-elevates by calling
+`GetShellWindow()`, which returns NULL because no explorer shell runs
+in the prefix. That only matters on the UWP path; regular HD packages
+never take it.
+
+### Apps panel spins forever / shows no apps (CCXProcess dead)
+
+The CC window opens and sign-in works, but the Apps tab shows an
+endless spinner or an empty list — while `ACC.log` proves the backend
+is fine (`Sending message to UI observers` with the full catalog,
+`Adding to show LRCC_x.y as it is latest and available to install`).
+The tell is this line repeating every 15 s:
+
+```
+VulcanWrapper | Could not get CCXP endpoint, broadcasting!
+```
+
+Root cause chain:
+
+1. The GrowthSDK native addon (`growthsdk.node`) calls
+   `SetThreadpoolTimerEx`, which wine ≤ 11.x does not export, crashing
+   `node.exe`. That's why `install-cc.sh` renames it to `.disabled`.
+2. But with the addon file missing, the SDK's JS loader **throws at
+   `require()` time** (`Error: Could not find Growth SDK Node Addon`),
+   which kills `CCXProcess.exe` just as dead.
+3. No CCXProcess → Adobe Desktop Service never gets a CCXP endpoint →
+   the Apps panel UI (which is fed through CCX) never renders.
+
+**Fix (automated):** `scripts/patch-growthsdk.py` (called from
+`install-cc.sh` step 5) rewrites the loader's catch branch to return a
+four-method stub instead of throwing. CCX then takes Adobe's own
+designed failure path — `GrowthSDK > Failure to launch GrowthSDK` in
+`CCX Process.log` — and keeps running. That log line is *expected and
+harmless*; the success signal is `onCcxStartedUp :
+ccxprocess.Initialized Message received` in `ACC.log`.
+
+Verify CCXProcess is alive with `pgrep -f 'libs.node.exe'` or
+`scripts/doctor.sh`.
+
+### Apps catalog empty + `Error 68` (DNS-level ad blocker)
+
+If your network runs AdGuard Home / Pi-hole / unbound with an ad
+blocklist, Adobe's telemetry-ish domains are often blackholed — and CC
+treats one of them as a *hard dependency*:
+
+- `cc-api-data.adobe.io` — **required.** Blackholed → repeated
+  `Error 68` (curl: connection refused) in `ACC.log` and the product
+  catalog never loads. Whitelist it.
+- `sstats.adobe.com`, `stats.adobe.com`, `adobe.demdex.net`,
+  `dpm.demdex.net` — analytics; CC tolerates losing these (errors in
+  the log, no functional impact observed).
+
+Diagnose with `getent hosts cc-api-data.adobe.io` — an answer of
+`0.0.0.0` or `::` means your resolver is blackholing it. Whitelist the
+domain in the blocker; a temporary `/etc/hosts` entry with the current
+ELB IP works in a pinch but will rot (the IPs rotate).
 
 ### `e26b366d-...` CLSID errors in CC's log
 
@@ -77,6 +156,68 @@ LR queries to find a thumbnail-cache backing service. LR logs the
 miss and falls back to its own internal cache. Cosmetic — your
 thumbnails still generate and cache, just inside LR rather than via the
 Windows shell service.
+
+### GPU acceleration needs the launcher (`pixi run lightroom`)
+
+Lightroom's "Use Graphics Processor" only works when Lightroom runs with
+wine's builtin d3d11/dxgi instead of the prefix-wide DXVK — Camera Raw's
+D3D12 init cannot enumerate an adapter through DXVK's dxgi. `run-lightroom.sh`
+sets `WINEDLLOVERRIDES=d3d11,dxgi,d3d10core=b` for that reason. Launch
+`lightroom.exe` with a bare `wine` command and the option goes grey again, and
+Camera Raw **caches** that verdict — delete
+`AppData/Roaming/Adobe/CameraRaw/GPU/Adobe Lightroom/Camera Raw GPU Config.txt`
+after fixing it. Do not make the override prefix-wide: Creative Cloud needs
+DXVK. Full story in FIXES.md section 10 and GUIDE section 6.8.
+
+### AI / ML features fail: "ML model not loaded"  [open]
+
+Subject / sky / object mask generation and the other on-device AI tools fail.
+Camera Raw's log shows the models never load:
+
+```
+ML inference: default device (Auto Fastest)
+WML: Try use GPU? yes
+*** Error: ML model not loaded ***
+```
+
+The models ship with Lightroom (`Resources/ModelZoo/...`) so this is not a
+download problem, and it is not caused by the DNS blocker either. They are
+`winml` models executed through **DirectML on D3D12**, and several of the
+important ones are fp16 (e.g.
+`select_subject_v5_on_device/winml/ss__fp16__july15_2025__...`). Native 16-bit
+shader ops require Shader Model 6.2, and wine's builtin `d3d12.dll` reports:
+
+```
+Native16BitShaderOpsSupported: NO
+SupportsShaderModel_6_2_OrHigher: NO
+HighestShaderModel: 0x60
+```
+
+**vkd3d-proton does fix the capability but breaks the app.** With
+vkd3d-proton 3.0.1 installed, Camera Raw reports `Native16BitShaderOpsSupported:
+YES` and `SupportsShaderModel_6_2_OrHigher: YES` — but Lightroom becomes
+unusable:
+
+- vkd3d-proton **+ DXVK** → hard deadlock on startup (~190 threads blocked on a
+  single critical section, `err:sync:RtlpWaitForCriticalSection ... blocked by`,
+  log stops growing).
+- vkd3d-proton **+ wined3d** → Lightroom exits during startup, after Camera
+  Raw's GPU init has already completed.
+
+So the fix is reverted; `d3d12`/`d3d12core` are pinned back to `builtin`.
+Re-test when wine or vkd3d-proton moves on.
+
+Things that do **not** work around it:
+
+- Disabling `DirectML.dll` to force ONNX Runtime onto its CPU provider.
+  Lightroom will not start at all — `adobe_c2pa.dll` links against DirectML,
+  giving `Unable to load adobe_c2pa library` / `Required C2PA Library could not
+  be loaded`.
+- Native `d3dcompiler_47` (installed, made no difference to either GPU init or
+  ML; harmless to keep).
+
+Non-AI editing is unaffected, and GPU display acceleration works — see the
+GPU note above.
 
 ### Some advanced GPU features may render incorrectly
 
@@ -187,7 +328,8 @@ bug.
 
 ## Not yet tested
 
-- AMD and Intel GPUs (DXVK supports them, we just haven't tested).
+- Intel GPUs (DXVK supports them, we just haven't tested). AMD is covered:
+  this fork's verified run is a Radeon 890M on RADV.
 - Wayland-native sessions (we run wine on Xwayland `:1`).
 - Lightroom *Classic* (different app — uses GDI+ more heavily, may
   work with fewer fixes; tried but didn't fully validate).

@@ -1,5 +1,11 @@
 # Adobe Lightroom CC now runs on Linux under Wine
 
+> **Note:** this is the original announcement post from the upstream repo
+> ([sander110419/lightroom-cc-on-linux](https://github.com/sander110419/lightroom-cc-on-linux)),
+> kept here for reference. It describes Lightroom CC 9.3.1 on a system wine
+> install; this fork has moved on to 9.5 installed from the Creative Cloud
+> apps panel on a root-free pixi setup — see the [README](README.md).
+
 ![Lightroom Edit panel running on Wine, Linux](screenshots/lightroom-edit-mode.png)
 
 That's not a mock-up — it's Adobe Lightroom CC 9.3.1 (the *cloud*

@@ -9,6 +9,9 @@
 #   3. Launches Set-up.exe (the CC bootstrap) with all the right env vars.
 #   4. After CC is installed, automatically disables the AdobeGrowthSDK.dll
 #      copies that ship with CC desktop (they crash node.exe under wine).
+#   5. Patches the GrowthSDK JS loader so CCXProcess.exe survives the missing
+#      native addon (otherwise the Apps panel never renders — see
+#      scripts/patch-growthsdk.py).
 #
 # You complete the sign-in interactively. After signing in, CC will fetch
 # your apps catalog. Use the CC UI to install Lightroom (or any other CC
@@ -33,8 +36,12 @@ export DISPLAY
 ZIP=$(ls "$REPO_DIR"/installers/ACCCx*.zip 2>/dev/null | head -n1 || true)
 if [ -z "$ZIP" ]; then
   echo "ERROR: no installers/ACCCx*.zip found."
-  echo "Download it from https://creativecloud.adobe.com/apps/download/creative-cloud"
-  echo "and drop it in $REPO_DIR/installers/"
+  echo "Get the Creative Cloud offline installer -- pick the latest WINDOWS 10"
+  echo "package (the prefix reports Win10 22H2) from Adobe's direct links page:"
+  echo "  https://helpx.adobe.com/download-install/apps/download-install-apps/creative-cloud-apps/download-creative-cloud-desktop-app-using-direct-links.html"
+  echo "Signing in at https://creativecloud.adobe.com/apps/download/creative-cloud"
+  echo "and clicking 'Download Creative Cloud for Windows' works too."
+  echo "Then drop the ZIP in $REPO_DIR/installers/"
   exit 1
 fi
 
@@ -92,6 +99,13 @@ for f in \
     echo "    disabled: $f"
   fi
 done
+
+# With growthsdk.node gone, the SDK's JS loader throws at require() time and
+# takes CCXProcess.exe down with it -- and without CCXProcess the Apps panel
+# never renders. Patch the loader to fail soft instead (see the script header
+# for the full story).
+echo "==> Patching GrowthSDK JS loader so CCXProcess survives"
+python3 "$REPO_DIR/scripts/patch-growthsdk.py" "$PREFIX"
 
 echo
 echo "==> install-cc.sh done."
